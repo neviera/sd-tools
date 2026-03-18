@@ -161,6 +161,28 @@ Present all four sets in a single JSON response. See output schema in `reference
 
 ---
 
+## Python Integration
+
+The enhanced output schema includes PySD/BPTK-Py integration hints. See `references/output-schema.md` for:
+- Library-specific import examples with `load` patterns
+- Run structure examples with `run` commands
+- Data validation checklists for simulation setup
+- Best practices for variable ordering
+
+### Quick Integration Pattern
+
+```python
+# Load and run the extracted model
+import pysd
+model = pysd.read_model("extracted_model.py")
+results = model.run()
+
+# For BPTK-Py, use the integration hints from the schema
+# See references/output-schema.md for specific library examples
+```
+
+---
+
 ## Time Horizon & Simulation Metadata
 
 At the top level of the JSON, include a `simulation_metadata` block:
@@ -173,22 +195,169 @@ At the top level of the JSON, include a `simulation_metadata` block:
 
 ---
 
+## Enhanced Schema Usage
+
+### Verification Status Tracking
+
+Every variable must have a `verification_status` field:
+
+| Status | Meaning | Use Case |
+|--------|---------|----------|
+| `complete` | Fully captured with evidence | High-confidence variables from text |
+| `partial` | Inferred or weak evidence | Variables from context/clues |
+| `inferred` | Created from patterns | Variables derived from common patterns |
+| `estimated` | Guessed from context | Variables with insufficient evidence |
+
+### Dependencies Tracking
+
+Each variable with computation (flows, auxiliaries) needs `dependencies`:
+
+- `required_for`: Equations that depend on this variable
+  - Example: `population_growth` requires `birth_rate`, `death_rate`
+- `upstream`: Variables this variable depends on
+  - Example: `birth_rate` requires `population`, `fertility_rate`
+
+### Causal Strength
+
+Links include causal strength for simulation tuning:
+
+- `strong`: Direct, explicit relationships
+- `moderate`: Inferred or conditional relationships
+- `weak`: Indirect or potential relationships
+- `unknown`: Unclear relationship strength
+
+---
+
+## Best Practices
+
+1. **Always include `verification_status`** for every variable - prevents downstream processing issues
+2. **Use `dependencies` to track upstream relationships** for all flows and auxiliaries
+3. **Mark `tentative: true` on uncertain loops** to reduce simulation noise
+4. **Use severity-based warnings** for implementation guidance
+5. **Set `found_in` array** to track which sd_sets discovered each element
+6. **Include `initial_value_reasoning`** when `initial_value` is estimated or `null`
+7. **Use `temporal_order`** (before/after) to model time delays explicitly
+8. **Document `code_impact`** in warnings for actionable guidance
+
+---
+
+## Validation Gates
+
+Before final output:
+
+- [ ] All `verification_status` fields are populated for variables
+- [ ] All `dependencies` objects are complete (required_for + upstream) for flows and auxiliaries
+- [ ] All `tentative` loops are explicitly documented with rationale
+- [ ] Warnings with `severity: critical` are resolved or explained
+- [ ] Extensibility tags (`simulation_ready`, `diagram_ready`, etc.) are set appropriately
+- [ ] All `evidence` fields reference actual text content
+- [ ] All `initial_value` fields include reasoning when `null`
+
+---
+
 ## Quality Checks
 
 Before finalising output, verify:
-- [ ] Every flow is connected to at least one stock
-- [ ] Every loop contains at least one stock
-- [ ] No variable has zero connections
+- [ ] Every variable has `verification_status` field populated
+- [ ] Every flow has `dependencies.required_for` (for equations that need it)
+- [ ] Every auxiliary has `dependencies` object with `upstream` variables
+- [ ] Every link has `temporal_order` (before/after)
+- [ ] Every loop has `topology` object (strength, sign_pattern, path_length)
+- [ ] Warnings are categorized by severity (critical/high/medium/low)
+- [ ] Extensibility tags are set appropriately (simulation_ready, diagram_ready, etc.)
 - [ ] All polarities are specified or explicitly marked `unknown`
 - [ ] `initial_value` fields include reasoning when estimated
 - [ ] All `evidence` fields reference actual text content
+- [ ] Every flow is connected to at least one stock
+- [ ] Every loop contains at least one stock
+- [ ] No variable has zero connections
+
+---
+
+## Examples
+
+### Reconciling Variable Conflicts
+
+When `conflict_type` occurs in SD Set 3:
+
+1. **Prefer `stock` if entity "accumulates/depletes"**
+   - Evidence: "population continues to grow each year"
+   - Type: `stock`
+   - Status: `confirmed`
+
+2. **Prefer `flow` if entity is "rate per unit time"**
+   - Evidence: "birth rate is 2 people per year"
+   - Type: `flow`
+   - Status: `confirmed`
+
+3. **Store alternatives for user decision**
+   ```json
+   {
+     "id": "population_growth_rate",
+     "type": "auxiliary",
+     "alternatives": [
+       {"type": "stock", "confidence": 0.7, "reasoning": "Could be cumulative"},
+       {"type": "flow", "confidence": 0.8, "reasoning": "Expressed as rate"}
+     ]
+   }
+   ```
+
+### Handling Missing Initial Values
+
+When `initial_value` is `null`:
+
+1. **Set `verification_status` to inferred/estimated**
+2. **Include `initial_value_reasoning`**
+3. **Mark `dependencies.required_for`**
+
+```json
+{
+  "id": "birth_rate",
+  "type": "flow",
+  "initial_value": null,
+  "initial_value_reasoning": "Birth rate requires fertility_fraction data not present in source text",
+  "verification_status": "inferred",
+  "dependencies": {
+    "required_for": ["population_growth"],
+    "upstream": ["population", "fertility_fraction"]
+  }
+}
+```
+
+### Documenting Tentative Loops
+
+When loop confidence is uncertain:
+
+```json
+{
+  "id": "B2",
+  "type": "balancing",
+  "tentative": true,
+  "description": "Decreases when unemployment rises, increases when it falls",
+  "evidence": "Stated relationship between unemployment and social spending",
+  "topology": {
+    "strength": "weak",
+    "sign_pattern": "negative",
+    "path_length": 4
+  }
+}
+```
 
 ---
 
 ## Reference Files
 
-- `references/output-schema.md` — Full JSON schema with annotated examples
+- `references/output-schema.md` — Full JSON schema with annotated examples, including:
+  - Enhanced verification_status tracking
+  - Dependencies and upstream relationships
+  - Loop topology and causal strength
+  - Severity-based warnings
+  - Error/Warning Registry
+  - Extensibility Tags
+  - Python integration hints for PySD/BPTK-Py
+  - Summary of Schema Enhancements
 - `references/sd-classification-guide.md` — Detailed stock/flow/auxiliary classification heuristics with examples
 - `references/benchmark-datasets.md` — Known SD benchmark datasets for evaluation
+- `references/validation-guidelines.md` — Guidance for new schema fields (verification_status, dependencies)
 
 Read these reference files when you need schema details or classification edge cases.
